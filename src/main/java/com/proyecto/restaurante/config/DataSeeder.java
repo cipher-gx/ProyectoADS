@@ -8,9 +8,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import com.proyecto.restaurante.model.Ingrediente;
+import com.proyecto.restaurante.model.Mesa;
 import com.proyecto.restaurante.model.Usuario;
+import com.proyecto.restaurante.model.enums.EstadoMesa;
 import com.proyecto.restaurante.model.enums.RolUsuario;
 import com.proyecto.restaurante.repository.IngredienteRepository;
+import com.proyecto.restaurante.repository.MesaRepository;
 import com.proyecto.restaurante.repository.UsuarioRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -21,6 +24,7 @@ public class DataSeeder implements CommandLineRunner {
 
     private final UsuarioRepository usuarioRepository;
     private final IngredienteRepository ingredienteRepository;
+    private final MesaRepository mesaRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Override
@@ -48,6 +52,17 @@ public class DataSeeder implements CommandLineRunner {
             ));
             System.out.println("Ingredientes iniciales precargados.");
         }
+
+        if (mesaRepository.count() == 0) {
+            mesaRepository.saveAll(List.of(
+                crearMesa(1, 2),
+                crearMesa(2, 4),
+                crearMesa(3, 4),
+                crearMesa(4, 6),
+                crearMesa(5, 8)
+            ));
+            System.out.println("Mesas iniciales precargadas.");
+        }
     }
 
     private Ingrediente crearIngrediente(String nombre, String existencia, String stockMinimo) {
@@ -56,5 +71,13 @@ public class DataSeeder implements CommandLineRunner {
         ing.setExistenciaActual(new BigDecimal(existencia));
         ing.setStockMinimo(new BigDecimal(stockMinimo));
         return ing;
+    }
+
+    private Mesa crearMesa(int numero, int capacidad) {
+        Mesa mesa = new Mesa();
+        mesa.setNumeroMesa(numero);
+        mesa.setCapacidad(capacidad);
+        mesa.setEstado(EstadoMesa.DISPONIBLE);
+        return mesa;
     }
 }
