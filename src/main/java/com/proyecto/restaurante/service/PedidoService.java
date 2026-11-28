@@ -46,6 +46,7 @@ public class PedidoService {
     private final DireccionClienteRepository direccionClienteRepository;
     private final CuponClienteRepository cuponClienteRepository;
     private final DetallePedidoRepository detallePedidoRepository;
+    private final NotificacionRealtimeService notificacionRealtimeService;
 
     private static final BigDecimal TASA_IVA = new BigDecimal("0.16");
     private static final BigDecimal COSTO_ENVIO_BASE = new BigDecimal("35.00");
@@ -105,6 +106,9 @@ public class PedidoService {
         }
         detallePedidoRepository.saveAll(detalles);
 
+        notificacionRealtimeService.notificarKds("NUEVO_PEDIDO", pedidoGuardado.getId());
+        notificacionRealtimeService.notificarEstadoPedido(pedidoGuardado.getId(), pedidoGuardado.getEstado().name());
+
         return pedidoGuardado;
     }
 
@@ -132,6 +136,8 @@ public class PedidoService {
         if (ahora.isAfter(pedido.getLimiteAceptacion())) {
             pedido.setEstado(EstadoPedido.CANCELADO);
             pedidoRepository.save(pedido);
+            notificacionRealtimeService.notificarEstadoPedido(pedido.getId(), EstadoPedido.CANCELADO.name());
+            notificacionRealtimeService.notificarKds("PEDIDO_CANCELADO_TIMEOUT", pedido.getId());
             throw new RuntimeException("El tiempo límite para aceptar el pedido expiró.");
         }
 
@@ -154,7 +160,12 @@ public class PedidoService {
         pedido.setIngresoColaChef(ahora);
         pedido.setLimiteModificacion(ahora.plusMinutes(5));
 
-        return pedidoRepository.save(pedido);
+        Pedido pedidoAceptado = pedidoRepository.save(pedido);
+
+        notificacionRealtimeService.notificarKds("PEDIDO_ACEPTADO", pedidoAceptado.getId());
+        notificacionRealtimeService.notificarEstadoPedido(pedidoAceptado.getId(), pedidoAceptado.getEstado().name());
+
+        return pedidoAceptado;
     }
 
     @Transactional
@@ -168,10 +179,15 @@ public class PedidoService {
         pedido.setEstado(EstadoPedido.LISTO);
         Pedido pedidoListo = pedidoRepository.save(pedido);
 
+        notificacionRealtimeService.notificarKds("PEDIDO_LISTO", pedidoListo.getId());
+        notificacionRealtimeService.notificarEstadoPedido(pedidoListo.getId(), EstadoPedido.LISTO.name());
+
         pedidoRepository.findFirstByEstadoOrderByIngresoColaChefAsc(EstadoPedido.STANDBY)
                 .ifPresent(siguiente -> {
                     siguiente.setEstado(EstadoPedido.EN_PREPARACION);
                     pedidoRepository.save(siguiente);
+                    notificacionRealtimeService.notificarKds("PEDIDO_EN_PREPARACION", siguiente.getId());
+                    notificacionRealtimeService.notificarEstadoPedido(siguiente.getId(), EstadoPedido.EN_PREPARACION.name());
                 });
 
         return pedidoListo;
@@ -227,7 +243,10 @@ public class PedidoService {
         pedido.setImpuestos(nuevosImpuestos);
         recalcularTotal(pedido);
 
-        return pedidoRepository.save(pedido);
+        Pedido pedidoModificado = pedidoRepository.save(pedido);
+        notificacionRealtimeService.notificarKds("PEDIDO_MODIFICADO", pedidoModificado.getId());
+
+        return pedidoModificado;
     }
 
     @Transactional
@@ -247,7 +266,12 @@ public class PedidoService {
         }
 
         pedido.setEstado(EstadoPedido.CANCELADO);
-        return pedidoRepository.save(pedido);
+        Pedido pedidoCancelado = pedidoRepository.save(pedido);
+
+        notificacionRealtimeService.notificarKds("PEDIDO_CANCELADO", pedidoCancelado.getId());
+        notificacionRealtimeService.notificarEstadoPedido(pedidoCancelado.getId(), EstadoPedido.CANCELADO.name());
+
+        return pedidoCancelado;
     }
 
     // ==================== CUPONES Y PAGO ====================

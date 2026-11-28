@@ -38,7 +38,8 @@ public class SecurityConfig {
                     "/api/auth/registro",
                     "/api/auth/recuperar",
                     "/api/auth/validar-codigo",
-                    "/api/auth/restablecer-password"
+                    "/api/auth/restablecer-password",
+                    "/ws/**"
                 ).permitAll()
                 .requestMatchers("/api/auth/registro-empleado").hasRole("ADMIN")
                 .requestMatchers("/api/pedidos/kds").hasAnyRole("CHEF", "MESERO", "ADMIN")
@@ -46,6 +47,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/pedidos/**").hasAnyRole("CLIENTE", "MESERO", "CHEF", "ADMIN")
                 .requestMatchers("/api/menu").hasAnyRole("CLIENTE", "MESERO", "CHEF", "ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/menu/ingredientes").hasRole("ADMIN")
+                .requestMatchers("/api/menu/propuestas/**", "/api/menu/ingredientes").hasAnyRole("CHEF", "ADMIN")
                 .requestMatchers("/api/direcciones/**").hasAnyRole("CLIENTE", "ADMIN")
                 .requestMatchers("/api/reservaciones/mesas").hasAnyRole("CLIENTE", "MESERO", "ADMIN")
                 .requestMatchers("/api/reservaciones/*/checkin", "/api/reservaciones/*/expirar").hasAnyRole("MESERO", "ADMIN")
@@ -53,7 +55,6 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/resenas").hasAnyRole("CLIENTE", "ADMIN")
                 .requestMatchers("/api/resenas/mias").hasAnyRole("CLIENTE", "ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/resenas").hasAnyRole("CLIENTE", "MESERO", "CHEF", "ADMIN")
-                .requestMatchers("/api/menu/propuestas/**", "/api/menu/ingredientes").hasAnyRole("CHEF", "ADMIN")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
