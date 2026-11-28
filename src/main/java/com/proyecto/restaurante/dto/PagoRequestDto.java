@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import com.proyecto.restaurante.model.enums.MetodoPago;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
@@ -18,6 +19,8 @@ public class PagoRequestDto {
 
     private Boolean solicitaFactura = false;
 
-    // Obligatorio en el Service solo si solicitaFactura == true
     private String rfcFacturacion;
+
+    @Min(value = 1, message = "La cuenta debe dividirse en al menos 1 parte")
+    private Integer divisionesCuenta = 1;
 }

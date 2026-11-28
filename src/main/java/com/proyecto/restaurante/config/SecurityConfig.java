@@ -39,6 +39,10 @@ public class SecurityConfig {
                     "/api/auth/validar-codigo",
                     "/api/auth/restablecer-password"
                 ).permitAll()
+                .requestMatchers("/api/auth/registro-empleado").hasRole("ADMIN")
+                .requestMatchers("/api/pedidos/kds").hasAnyRole("CHEF", "MESERO", "ADMIN")
+                .requestMatchers("/api/pedidos/*/aceptar", "/api/pedidos/*/listo").hasAnyRole("CHEF", "ADMIN")
+                .requestMatchers("/api/pedidos/**").hasAnyRole("CLIENTE", "MESERO", "CHEF", "ADMIN")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.proyecto.restaurante.dto.LoginRequestDto;
 import com.proyecto.restaurante.dto.LoginResponseDto;
 import com.proyecto.restaurante.dto.RegistroClienteDto;
+import com.proyecto.restaurante.dto.RegistroEmpleadoDto;
 import com.proyecto.restaurante.dto.RestablecerPasswordDto;
 import com.proyecto.restaurante.dto.ValidarCodigoDto;
 import com.proyecto.restaurante.model.Usuario;
@@ -66,4 +67,9 @@ public class AuthRestController {
         return ResponseEntity.ok("Contraseña actualizada correctamente.");
     }
     
+    @PostMapping("/registro-empleado")
+    public ResponseEntity<String> registrarEmpleado(@Valid @RequestBody RegistroEmpleadoDto dto) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(authService.registrarEmpleado(dto));
+    }
 }

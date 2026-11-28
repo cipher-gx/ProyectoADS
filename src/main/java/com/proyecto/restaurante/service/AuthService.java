@@ -2,6 +2,7 @@ package com.proyecto.restaurante.service;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service;
 import com.proyecto.restaurante.dto.LoginRequestDto;
 import com.proyecto.restaurante.dto.LoginResponseDto;
 import com.proyecto.restaurante.dto.RegistroClienteDto;
+import com.proyecto.restaurante.dto.RegistroEmpleadoDto;
 import com.proyecto.restaurante.model.TokenRecuperacion;
 import com.proyecto.restaurante.model.Usuario;
 import com.proyecto.restaurante.model.enums.RolUsuario;
@@ -48,24 +50,45 @@ public class AuthService {
     }
 
     public LoginResponseDto login(LoginRequestDto dto) {
-        Optional<Usuario> usuarioOpt = usuarioRepository.findByCorreo(dto.getCorreo());
-        if (usuarioOpt.isEmpty()) {
+        Usuario usuario = usuarioRepository.findByCorreo(dto.getCorreo())
+                .orElseThrow(() -> new RuntimeException("Credenciales inválidas"));
+
+        if (!passwordEncoder.matches(dto.getPassword(), usuario.getHash_password())) {
             throw new RuntimeException("Credenciales inválidas");
         }
 
-        Usuario usuario = usuarioOpt.get();
-        if (!passwordEncoder.matches(dto.getPassword(), usuario.getHash_password())) {
-            throw new RuntimeException("Credenciales inválidas");
+        if (Boolean.FALSE.equals(usuario.getActivo())) {
+            throw new RuntimeException("La cuenta está desactivada.");
+        }
+
+        if (usuario.getRol() == RolUsuario.MESERO || usuario.getRol() == RolUsuario.CHEF) {
+            validarHorarioLaboralEmpleado(usuario);
         }
 
         String token = jwtService.generarToken(usuario);
 
         return new LoginResponseDto(
-        token,
-        usuario.getNombre(),
-        usuario.getId().toString(),
-        usuario.getRol().name()
+                token,
+                usuario.getNombre(),
+                usuario.getId().toString(),
+                usuario.getRol().name()
         );
+    }
+
+    private void validarHorarioLaboralEmpleado(Usuario usuario) {
+        String horario = usuario.getHorarioLaboral();
+        if (horario == null || !horario.contains("-")) {
+            throw new RuntimeException("El empleado no tiene un horario laboral válido asignado.");
+        }
+
+        String[] partes = horario.trim().split("-");
+        LocalTime inicio = LocalTime.parse(partes[0].trim());
+        LocalTime fin = LocalTime.parse(partes[1].trim());
+        LocalTime ahora = LocalTime.now();
+
+        if (ahora.isBefore(inicio) || ahora.isAfter(fin)) {
+            throw new RuntimeException("Acceso denegado: estás fuera de tu turno laboral (" + horario + ").");
+        }
     }
 
     public void logout(Usuario usuario) {
@@ -172,4 +195,31 @@ public class AuthService {
     token.setUsado(true);
     tokenRecuperacionRepository.save(token);
 }
+
+    public String registrarEmpleado(RegistroEmpleadoDto dto) {
+        if (dto.getRol() != RolUsuario.MESERO && dto.getRol() != RolUsuario.CHEF) {
+            throw new RuntimeException("Solo puedes registrar empleados con rol MESERO o CHEF.");
+        }
+
+        if (usuarioRepository.findByCorreo(dto.getCorreo()).isPresent()) {
+            throw new RuntimeException("El correo ya está registrado.");
+        }
+
+        Usuario empleado = new Usuario();
+        empleado.setCorreo(dto.getCorreo());
+        empleado.setHash_password(passwordEncoder.encode(dto.getPassword()));
+        empleado.setNombre(dto.getNombre());
+        empleado.setTelefono(dto.getTelefono());
+        empleado.setFechadeNacimiento(dto.getFechaNacimiento());
+        empleado.setRol(dto.getRol());
+        empleado.setDireccionEmpleado(dto.getDireccionEmpleado());
+        empleado.setCurp(dto.getCurp().trim().toUpperCase());
+        empleado.setRfc(dto.getRfc().trim().toUpperCase());
+        empleado.setHorarioLaboral(dto.getHorarioLaboral());
+        empleado.setUrlIdentification(dto.getUrlIdentification());
+        empleado.setActivo(true);
+
+        usuarioRepository.save(empleado);
+        return "Empleado " + dto.getRol().name() + " registrado correctamente.";
+    }
 }

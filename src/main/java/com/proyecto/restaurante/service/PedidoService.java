@@ -3,6 +3,7 @@ package com.proyecto.restaurante.service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -24,6 +25,7 @@ import com.proyecto.restaurante.model.Pedido;
 import com.proyecto.restaurante.model.Platillo;
 import com.proyecto.restaurante.model.Usuario;
 import com.proyecto.restaurante.model.enums.EstadoPedido;
+import com.proyecto.restaurante.model.enums.RolUsuario;
 import com.proyecto.restaurante.model.enums.TipoPedido;
 import com.proyecto.restaurante.repository.CuponClienteRepository;
 import com.proyecto.restaurante.repository.DetallePedidoRepository;
@@ -68,6 +70,10 @@ public class PedidoService {
                     .orElseThrow(() -> new RuntimeException("Mesa no encontrada."));
             pedido.setMesa(mesa);
         } else if (dto.getTipoPedido() == TipoPedido.DOMICILIO) {
+            LocalTime ahoraHora = LocalTime.now();
+            if (ahoraHora.isBefore(LocalTime.of(9, 0)) || ahoraHora.isAfter(LocalTime.of(21, 0))) {
+                throw new RuntimeException("El servicio a domicilio solo está disponible de 9:00 am a 9:00 pm.");
+            }
             if (dto.getDireccionId() == null) {
                 throw new RuntimeException("Debes especificar una dirección para pedidos a domicilio.");
             }
@@ -91,7 +97,7 @@ public class PedidoService {
         LocalDateTime ahora = LocalDateTime.now();
         pedido.setCreadoEn(ahora);
         pedido.setLimiteAceptacion(ahora.plusMinutes(5));
-        pedido.setLimiteModificacion(ahora.plusMinutes(5));
+        pedido.setLimiteModificacion(null);
 
         Pedido pedidoGuardado = pedidoRepository.save(pedido);
         for (DetallePedido detalle : detalles) {
@@ -129,10 +135,24 @@ public class PedidoService {
             throw new RuntimeException("El tiempo límite para aceptar el pedido expiró.");
         }
 
+        long activosEnCocina = pedidoRepository.countByEstado(EstadoPedido.EN_PREPARACION);
+        if (activosEnCocina < 10) {
+            pedido.setEstado(EstadoPedido.EN_PREPARACION);
+        } else {
+            long enStandby = pedidoRepository.countByEstado(EstadoPedido.STANDBY);
+            if (enStandby >= 10) {
+                throw new RuntimeException("La cocina alcanzó su límite máximo de saturación (10 en preparación y 10 en espera).");
+            }
+            pedido.setEstado(EstadoPedido.STANDBY);
+            if (enStandby + 1 == 10) {
+                System.out.println("[ALERTA SILENCIOSA MESEROS] Cola STANDBY llena (10 pedidos).");
+            }
+        }
+
         pedido.setChef(chef);
-        pedido.setEstado(EstadoPedido.EN_PREPARACION);
         pedido.setAceptadoEn(ahora);
         pedido.setIngresoColaChef(ahora);
+        pedido.setLimiteModificacion(ahora.plusMinutes(5));
 
         return pedidoRepository.save(pedido);
     }
@@ -146,7 +166,15 @@ public class PedidoService {
         }
 
         pedido.setEstado(EstadoPedido.LISTO);
-        return pedidoRepository.save(pedido);
+        Pedido pedidoListo = pedidoRepository.save(pedido);
+
+        pedidoRepository.findFirstByEstadoOrderByIngresoColaChefAsc(EstadoPedido.STANDBY)
+                .ifPresent(siguiente -> {
+                    siguiente.setEstado(EstadoPedido.EN_PREPARACION);
+                    pedidoRepository.save(siguiente);
+                });
+
+        return pedidoListo;
     }
 
     // ==================== MODIFICAR Y CANCELAR ====================
@@ -155,12 +183,22 @@ public class PedidoService {
     public Pedido modificarPedido(UUID pedidoId, ModificarPedidoDto dto, Usuario usuario) {
         Pedido pedido = obtenerPedidoPorId(pedidoId);
 
-        if (!pedido.getCliente().getId().equals(usuario.getId())) {
+        boolean esDueno = pedido.getCliente() != null && pedido.getCliente().getId().equals(usuario.getId());
+        boolean esMeseroEnMesa = usuario.getRol() == RolUsuario.MESERO && pedido.getTipoPedido() == TipoPedido.MESA;
+        if (!esDueno && !esMeseroEnMesa) {
             throw new RuntimeException("No tienes permiso para modificar este pedido.");
         }
 
-        if (pedido.getLimiteModificacion() == null || LocalDateTime.now().isAfter(pedido.getLimiteModificacion())) {
-            throw new RuntimeException("El tiempo límite para modificar el pedido ya expiró.");
+        if (dto.getDetalles() == null || dto.getDetalles().isEmpty()) {
+            throw new RuntimeException("El pedido debe conservar como mínimo 1 platillo.");
+        }
+
+        if (pedido.getAceptadoEn() == null || pedido.getLimiteModificacion() == null) {
+            throw new RuntimeException("El pedido solo puede modificarse después de ser aceptado en cocina.");
+        }
+
+        if (LocalDateTime.now().isAfter(pedido.getLimiteModificacion())) {
+            throw new RuntimeException("El tiempo límite de 5 minutos para modificar el pedido ya expiró.");
         }
 
         if (Boolean.TRUE.equals(pedido.getPagado()) || pedido.getEstado() == EstadoPedido.CANCELADO) {
@@ -173,7 +211,6 @@ public class PedidoService {
             pedido.setDireccion(nuevaDireccion);
         }
 
-        // Reemplazar detalles anteriores
         List<DetallePedido> detallesAnteriores = detallePedidoRepository.findByPedidoId(pedidoId);
         detallePedidoRepository.deleteAll(detallesAnteriores);
 
@@ -201,11 +238,12 @@ public class PedidoService {
             throw new RuntimeException("No tienes permiso para cancelar este pedido.");
         }
 
-        if (pedido.getEstado() == EstadoPedido.LISTO
-                || pedido.getEstado() == EstadoPedido.EN_CAMINO
-                || pedido.getEstado() == EstadoPedido.ENTREGADO
-                || pedido.getEstado() == EstadoPedido.CANCELADO) {
-            throw new RuntimeException("El pedido ya no puede ser cancelado en su estado actual.");
+        if (pedido.getEstado() != EstadoPedido.PENDIENTE_ACEPTACION) {
+            throw new RuntimeException("El pedido ya fue aceptado o procesado y no puede cancelarse.");
+        }
+
+        if (LocalDateTime.now().isAfter(pedido.getLimiteAceptacion())) {
+            throw new RuntimeException("El tiempo límite de 5 minutos para cancelar el pedido ya expiró.");
         }
 
         pedido.setEstado(EstadoPedido.CANCELADO);
@@ -244,7 +282,12 @@ public class PedidoService {
             cuponClienteRepository.save(cupon);
         }
 
-        pedido.setDescuentoTotal(descuentoAcumulado);
+        BigDecimal descuentoPromoGlobal = calcularDescuentoPromoGlobal(pedidoId);
+        if (descuentoPromoGlobal.compareTo(descuentoAcumulado) > 0) {
+            pedido.setDescuentoTotal(descuentoPromoGlobal);
+        } else {
+            pedido.setDescuentoTotal(descuentoAcumulado);
+        }
         recalcularTotal(pedido);
 
         return pedidoRepository.save(pedido);
@@ -262,6 +305,7 @@ public class PedidoService {
         }
 
         pedido.setMetodoPago(dto.getMetodoPago());
+        pedido.setDivisionesCuenta(dto.getDivisionesCuenta() != null ? dto.getDivisionesCuenta() : 1);
         pedido.setPropinaRepartidor(dto.getPropinaRepartidor() != null ? dto.getPropinaRepartidor() : BigDecimal.ZERO);
 
         boolean solicitaFactura = Boolean.TRUE.equals(dto.getSolicitaFactura());
@@ -351,6 +395,25 @@ public class PedidoService {
             subtotal = subtotal.add(subtotalItem);
         }
         return subtotal;
+    }
+
+    private BigDecimal calcularDescuentoPromoGlobal(UUID pedidoId) {
+        BigDecimal descuentoGlobal = BigDecimal.ZERO;
+        List<DetallePedido> detalles = detallePedidoRepository.findByPedidoId(pedidoId);
+
+        for (DetallePedido d : detalles) {
+            Platillo p = d.getPlatillo();
+            if (Boolean.TRUE.equals(p.getEnPromocion2x1()) && d.getCantidad() >= 2) {
+                int gratis = d.getCantidad() / 2;
+                descuentoGlobal = descuentoGlobal.add(d.getPrecioUnitario().multiply(BigDecimal.valueOf(gratis)));
+            } else if (p.getPorcentajePromoGlobal() != null && p.getPorcentajePromoGlobal().compareTo(BigDecimal.ZERO) > 0) {
+                BigDecimal subtotalItem = d.getPrecioUnitario().multiply(BigDecimal.valueOf(d.getCantidad()));
+                BigDecimal desc = subtotalItem.multiply(p.getPorcentajePromoGlobal())
+                        .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+                descuentoGlobal = descuentoGlobal.add(desc);
+            }
+        }
+        return descuentoGlobal;
     }
 
     private void recalcularTotal(Pedido pedido) {
