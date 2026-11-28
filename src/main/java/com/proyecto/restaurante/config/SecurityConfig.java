@@ -2,6 +2,7 @@ package com.proyecto.restaurante.config;
 
 import java.util.List;
 
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
@@ -43,6 +44,9 @@ public class SecurityConfig {
                 .requestMatchers("/api/pedidos/kds").hasAnyRole("CHEF", "MESERO", "ADMIN")
                 .requestMatchers("/api/pedidos/*/aceptar", "/api/pedidos/*/listo").hasAnyRole("CHEF", "ADMIN")
                 .requestMatchers("/api/pedidos/**").hasAnyRole("CLIENTE", "MESERO", "CHEF", "ADMIN")
+                .requestMatchers("/api/menu").hasAnyRole("CLIENTE", "MESERO", "CHEF", "ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/menu/ingredientes").hasRole("ADMIN")
+                .requestMatchers("/api/menu/propuestas/**", "/api/menu/ingredientes").hasAnyRole("CHEF", "ADMIN")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
