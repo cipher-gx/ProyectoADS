@@ -22,7 +22,7 @@ public class DireccionClienteService {
 
     private final DireccionClienteRepository direccionClienteRepository;
 
-    // Coordenadas de la sucursal (puedes cambiarlas a la ubicación que elijas)
+    // Coordenadas de la sucursal
     private static final double SUCURSAL_LAT = 19.5045000;
     private static final double SUCURSAL_LON = -99.1469000;
     private static final BigDecimal RADIO_MAXIMO_KM = new BigDecimal("5.00");

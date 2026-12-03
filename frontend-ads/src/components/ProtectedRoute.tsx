@@ -14,7 +14,7 @@ export const ProtectedRoute = ({ children, rolesPermitidos }: ProtectedRouteProp
     return <Navigate to="/login" replace />;
   }
 
-  if (rolesPermitidos && rol && !rolesPermitidos.includes(rol)) {
+  if (rolesPermitidos && (!rol || !rolesPermitidos.includes(rol))) {
     return <Navigate to="/inicio" replace />;
   }
 

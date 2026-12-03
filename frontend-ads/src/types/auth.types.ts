@@ -1,22 +1,35 @@
-﻿export type RolUsuario = 'CLIENTE' | 'MESERO' | 'CHEF';
+﻿export type RolUsuario = 'CLIENTE' | 'MESERO' | 'CHEF' | 'ADMIN';
 
 export interface LoginRequest {
   correo: string;
   password: string;
 }
 
-export interface RegistroRequest {
-  nombre: string;
-  correo: string;
-  password: string;
-  telefono: string;
-  fechaNacimiento: string;
-  direccionPrincipal: string;
-}
-
 export interface AuthResponse {
   token: string;
-  id?: string;
-  nombre?: string;
-  rol?: RolUsuario;
+  nombre: string;
+  id: string;
+  rol: RolUsuario;
+}
+
+export interface RegistroRequest {
+  correo: string;
+  password: string;
+  nombre: string;
+  telefono: string;
+  fechaNacimiento: string; // YYYY-MM-DD
+}
+
+export interface RegistroEmpleadoRequest {
+  correo: string;
+  password: string;
+  nombre: string;
+  telefono: string;
+  fechaNacimiento?: string;
+  rol: 'MESERO' | 'CHEF';
+  direccionEmpleado: string;
+  curp: string;
+  rfc: string;
+  horarioLaboral: '08:00-15:00' | '15:00-22:00';
+  urlIdentification?: string;
 }

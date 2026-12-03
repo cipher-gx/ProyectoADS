@@ -1,216 +1,298 @@
 ﻿import { useEffect, useState } from 'react';
-import { Navbar } from '../components/Navbar';
-import type { OrdenKds } from '../types/chef.types';
-import '../style/kds.css';
+import { Flame, Clock, Check, X, CheckCheck, RefreshCw, Radio } from 'lucide-react';
+import { toast } from 'sonner';
+import { AppLayout } from '../components/AppLayout';
+import { kdsService } from '../services/restauranteService';
+import { crearClienteWebSocket } from '../services/websocketService';
+import type { PedidoResponse } from '../types/restaurante.types';
 
 const LIMITE_ACTIVAS = 10;
 const LIMITE_STANDBY = 10;
 
-const ORDENES_INICIALES: OrdenKds[] = [
-  {
-    id: 1,
-    folio: 'ORD-204',
-    tipo: 'DOMICILIO',
-    referencia: 'Av. IPN 2580 (3.2 km)',
-    estado: 'PENDIENTE_ACEPTACION',
-    segundosRestantesAceptacion: 265,
-    horaIngreso: '14:02',
-    items: [
-      { id: 1, nombre: 'Chilaquiles Verdes con Pollo', cantidad: 2, modificadores: ['Extra aguacate'] },
-      { id: 2, nombre: 'Agua Fresca de Horchata', cantidad: 1 },
-    ],
-  },
-  {
-    id: 2,
-    folio: 'ORD-201',
-    tipo: 'SALON',
-    referencia: 'Mesa #2 - Carlos Mendez',
-    estado: 'EN_PREPARACION',
-    segundosRestantesAceptacion: 0,
-    horaIngreso: '13:50',
-    items: [{ id: 3, nombre: 'Enchiladas Suizas', cantidad: 2, modificadores: ['Arroz rojo'] }],
-  },
-  {
-    id: 3,
-    folio: 'ORD-202',
-    tipo: 'DOMICILIO',
-    referencia: 'Calle Lindavista 412 (1.8 km)',
-    estado: 'EN_PREPARACION',
-    segundosRestantesAceptacion: 0,
-    horaIngreso: '13:54',
-    items: [{ id: 4, nombre: 'Arrachera a la Parrilla (250g)', cantidad: 1, modificadores: ['Papas a la francesa'] }],
-  },
-  {
-    id: 4,
-    folio: 'ORD-203',
-    tipo: 'SALON',
-    referencia: 'Mesa #5 - Luis Torres',
-    estado: 'STANDBY',
-    segundosRestantesAceptacion: 0,
-    horaIngreso: '13:58',
-    items: [{ id: 6, nombre: 'Molletes Tradicionales', cantidad: 3, modificadores: ['Con chorizo dorado'] }],
-  },
-];
-
 export const KdsPage = () => {
-  const [ordenes, setOrdenes] = useState<OrdenKds[]>(ORDENES_INICIALES);
-  const [contadorFolio, setContadorFolio] = useState(205);
+  const [ordenes, setOrdenes] = useState<PedidoResponse[]>([]);
+  const [ahora, setAhora] = useState(Date.now());
+
+  const cargarTablero = async () => {
+    try {
+      const { data } = await kdsService.obtenerCola();
+      setOrdenes(data);
+    } catch {
+      toast.error('No se pudo cargar el tablero KDS.');
+    }
+  };
 
   useEffect(() => {
-    const intervalo = setInterval(() => {
-      setOrdenes((prev) =>
-        prev.map((ord) => {
-          if (ord.estado !== 'PENDIENTE_ACEPTACION') return ord;
-          if (ord.segundosRestantesAceptacion <= 1) return { ...ord, segundosRestantesAceptacion: 0, estado: 'EXPIRADA' };
-          return { ...ord, segundosRestantesAceptacion: ord.segundosRestantesAceptacion - 1 };
-        })
-      );
-    }, 1000);
-    return () => clearInterval(intervalo);
+    cargarTablero();
+
+    const client = crearClienteWebSocket('/topic/kds', (evt) => {
+      if (evt?.evento) {
+        toast.info(`KDS: ${String(evt.evento).replaceAll('_', ' ')}`);
+      }
+      cargarTablero();
+    });
+
+    const reloj = setInterval(() => setAhora(Date.now()), 1000);
+
+    return () => {
+      client.deactivate();
+      clearInterval(reloj);
+    };
   }, []);
 
+  const calcularSegundosRestantes = (limiteIso: string | null) => {
+    if (!limiteIso) return 0;
+    return Math.max(0, Math.floor((new Date(limiteIso).getTime() - ahora) / 1000));
+  };
+
+  const formatearSegundos = (seg: number) =>
+    `${Math.floor(seg / 60)}:${seg % 60 < 10 ? '0' : ''}${seg % 60}`;
+
+  const handleAceptar = async (id: string) => {
+    try {
+      await kdsService.aceptarOrden(id);
+      toast.success('Orden aceptada en cocina.');
+      cargarTablero();
+    } catch (err: any) {
+      toast.error(err.response?.data?.mensaje || 'No se pudo aceptar la orden.');
+    }
+  };
+
+  const handleRechazar = async (id: string) => {
+    try {
+      await kdsService.rechazarOrden(id);
+      toast.success('Orden cancelada.');
+      cargarTablero();
+    } catch (err: any) {
+      toast.error(err.response?.data?.mensaje || 'No se pudo cancelar la orden.');
+    }
+  };
+
+  const handleMarcarLista = async (id: string) => {
+    try {
+      await kdsService.marcarLista(id);
+      toast.success('¡Platillos marcados como LISTOS!');
+      cargarTablero();
+    } catch (err: any) {
+      toast.error(err.response?.data?.mensaje || 'No se pudo marcar como lista.');
+    }
+  };
+
   const pendientes = ordenes.filter((o) => o.estado === 'PENDIENTE_ACEPTACION');
-  const activas = ordenes.filter((o) => o.estado === 'EN_PREPARACION');
+  const activas = ordenes.filter((o) => o.estado === 'ACEPTADO' || o.estado === 'EN_PREPARACION');
   const standby = ordenes.filter((o) => o.estado === 'STANDBY');
 
-  const formatearSegundos = (seg: number) => `${Math.floor(seg / 60)}:${seg % 60 < 10 ? '0' : ''}${seg % 60}`;
-
-  const handleAceptarOrden = (id: number) => {
-    if (activas.length >= LIMITE_ACTIVAS && standby.length >= LIMITE_STANDBY) {
-      alert('Capacidad maxima KDS alcanzada (10 activas + 10 STANDBY).');
-      return;
-    }
-    const nuevoEstado = activas.length < LIMITE_ACTIVAS ? 'EN_PREPARACION' : 'STANDBY';
-    setOrdenes((prev) => prev.map((o) => (o.id === id ? { ...o, estado: nuevoEstado } : o)));
-  };
-
-  const handleRechazarOrden = (id: number) => setOrdenes((prev) => prev.filter((o) => o.id !== id));
-
-  const handleMarcarLista = (id: number) => {
-    setOrdenes((prev) => {
-      const sinCompletada = prev.map((o) => (o.id === id ? { ...o, estado: 'LISTA' as const } : o));
-      const primeraStandby = sinCompletada.find((o) => o.estado === 'STANDBY');
-      if (!primeraStandby) return sinCompletada;
-      return sinCompletada.map((o) => (o.id === primeraStandby.id ? { ...o, estado: 'EN_PREPARACION' as const } : o));
-    });
-  };
-
-  const handleSimularNuevaOrden = () => {
-    const nueva: OrdenKds = {
-      id: Date.now(),
-      folio: `ORD-${contadorFolio}`,
-      tipo: contadorFolio % 2 === 0 ? 'DOMICILIO' : 'SALON',
-      referencia: contadorFolio % 2 === 0 ? 'Col. Zacatenco (2.4 km)' : `Mesa #${(contadorFolio % 6) + 1}`,
-      estado: 'PENDIENTE_ACEPTACION',
-      segundosRestantesAceptacion: 300,
-      horaIngreso: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      items: [{ id: Date.now() + 1, nombre: 'Chilaquiles Verdes con Pollo', cantidad: 1 }],
-    };
-    setContadorFolio((c) => c + 1);
-    setOrdenes((prev) => [nueva, ...prev]);
-  };
   return (
-    <div className="kds-layout">
-      <Navbar />
-      <main className="kds-container">
-        <header className="kds-topbar">
-          <div>
-            <h1>Monitor de Cocina KDS (10 + 10)</h1>
-            <p>Ventana de aceptacion de 5 min - Cola STANDBY con promocion automatica FIFO.</p>
-          </div>
-          <div className="kds-metricas">
-            <span className={`metrica-pill ${activas.length >= LIMITE_ACTIVAS ? 'llena' : ''}`}>Activas: {activas.length} / {LIMITE_ACTIVAS}</span>
-            <span className={`metrica-pill ${standby.length >= LIMITE_STANDBY ? 'llena' : ''}`}>STANDBY: {standby.length} / {LIMITE_STANDBY}</span>
-            <button type="button" className="btn-simular" onClick={handleSimularNuevaOrden}>+ Simular Orden Entrante</button>
-          </div>
-        </header>
-
+    <AppLayout
+      dark
+      titulo="Monitor de Cocina KDS"
+      subtitulo="Capacidad 10 activas + 10 STANDBY · Actualización en vivo"
+      acciones={
+        <>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+            <Radio className="w-3.5 h-3.5 animate-pulse" /> /topic/kds
+          </span>
+          <span
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+              activas.length >= LIMITE_ACTIVAS
+                ? 'bg-red-500/20 border-red-500/50 text-red-300'
+                : 'bg-zinc-900 border-zinc-700 text-zinc-200'
+            }`}
+          >
+            Activas: {activas.length} / {LIMITE_ACTIVAS}
+          </span>
+          <span
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+              standby.length >= LIMITE_STANDBY
+                ? 'bg-red-500/20 border-red-500/50 text-red-300'
+                : 'bg-zinc-900 border-zinc-700 text-zinc-200'
+            }`}
+          >
+            STANDBY: {standby.length} / {LIMITE_STANDBY}
+          </span>
+          <button
+            type="button"
+            onClick={cargarTablero}
+            className="px-3.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Actualizar
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-8">
+        {/* Pendientes de aceptación */}
         {pendientes.length > 0 && (
-          <section className="kds-seccion">
-            <div className="kds-seccion-titulo"><h2>Pendientes de Aceptacion ({pendientes.length})</h2></div>
-            <div className="kds-grid">
-              {pendientes.map((ord) => (
-                <article key={ord.id} className="ticket-card estado-PENDIENTE_ACEPTACION">
-                  <div>
-                    <div className="ticket-header">
-                      <span className="ticket-folio">{ord.folio}</span>
-                      <span className="ticket-tipo">{ord.tipo}</span>
+          <section>
+            <div className="flex items-center gap-2 mb-4 pb-2 border-b border-zinc-800">
+              <Clock className="w-5 h-5 text-amber-400" />
+              <h2 className="text-base font-bold text-amber-300">
+                Pendientes de Aceptación ({pendientes.length})
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+              {pendientes.map((ord) => {
+                const seg = calcularSegundosRestantes(ord.limiteAceptacion);
+                const critico = seg < 60;
+                return (
+                  <article
+                    key={ord.id}
+                    className="bg-zinc-900 rounded-2xl border border-zinc-800 border-t-4 border-t-amber-500 p-5 shadow-xl flex flex-col justify-between gap-4"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-mono text-lg font-extrabold text-white">
+                          #{ord.id.slice(0, 6).toUpperCase()}
+                        </span>
+                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-zinc-800 text-amber-300">
+                          {ord.tipoPedido}
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-400 mb-3">
+                        {ord.numeroMesa ? `Mesa #${ord.numeroMesa}` : ord.direccionTexto} · {ord.clienteNombre}
+                      </p>
+
+                      <div
+                        className={`px-3 py-2 rounded-xl border text-center text-xs font-bold mb-4 ${
+                          critico
+                            ? 'bg-red-500/20 border-red-500/50 text-red-300 animate-pulse'
+                            : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                        }`}
+                      >
+                        Límite para aceptar: {formatearSegundos(seg)}
+                      </div>
+
+                      <ul className="divide-y divide-zinc-800 border-y border-zinc-800">
+                        {ord.detalles.map((d) => (
+                          <li key={d.id} className="py-2 text-sm text-zinc-100">
+                            <span className="font-bold text-amber-400 mr-1.5">{d.cantidad}x</span>
+                            {d.nombrePlatillo}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                    <p className="ticket-ref">{ord.referencia} - {ord.horaIngreso}</p>
-                    <div className={`timer-box ${ord.segundosRestantesAceptacion < 60 ? 'critico' : ''}`}>
-                      Tiempo para aceptar: {formatearSegundos(ord.segundosRestantesAceptacion)}
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => handleAceptar(ord.id)}
+                        className="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Check className="w-4 h-4" /> Aceptar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRechazar(ord.id)}
+                        className="py-2.5 rounded-xl bg-red-500/20 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <X className="w-4 h-4" /> Cancelar
+                      </button>
                     </div>
-                    <ul className="ticket-items">
-                      {ord.items.map((it) => (
-                        <li key={it.id}>
-                          <strong>{it.cantidad}x {it.nombre}</strong>
-                          {it.modificadores && <span className="ticket-mods">{it.modificadores.join(', ')}</span>}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div className="ticket-acciones">
-                    <button type="button" className="btn-kds btn-aceptar" onClick={() => handleAceptarOrden(ord.id)}>Aceptar</button>
-                    <button type="button" className="btn-kds btn-rechazar" onClick={() => handleRechazarOrden(ord.id)}>Rechazar</button>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           </section>
         )}
 
-        <section className="kds-seccion">
-          <div className="kds-seccion-titulo"><h2>En Preparacion ({activas.length} / {LIMITE_ACTIVAS})</h2></div>
-          <div className="kds-grid">
-            {activas.map((ord) => (
-              <article key={ord.id} className="ticket-card estado-EN_PREPARACION">
-                <div>
-                  <div className="ticket-header">
-                    <span className="ticket-folio">{ord.folio}</span>
-                    <span className="ticket-tipo">{ord.tipo}</span>
-                  </div>
-                  <p className="ticket-ref">{ord.referencia} - Ingreso {ord.horaIngreso}</p>
-                  <ul className="ticket-items">
-                    {ord.items.map((it) => (
-                      <li key={it.id}>
-                        <strong>{it.cantidad}x {it.nombre}</strong>
-                        {it.modificadores && <span className="ticket-mods">{it.modificadores.join(', ')}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div className="ticket-acciones">
-                  <button type="button" className="btn-kds btn-listo" onClick={() => handleMarcarLista(ord.id)}>Marcar Platillos Listos</button>
-                </div>
-              </article>
-            ))}
+        {/* En preparación / Aceptadas */}
+        <section>
+          <div className="flex items-center gap-2 mb-4 pb-2 border-b border-zinc-800">
+            <Flame className="w-5 h-5 text-emerald-400" />
+            <h2 className="text-base font-bold text-emerald-300">
+              En Cocina ({activas.length} / {LIMITE_ACTIVAS})
+            </h2>
           </div>
-        </section>
 
-        <section className="kds-seccion">
-          <div className="kds-seccion-titulo"><h2>Cola STANDBY FIFO ({standby.length} / {LIMITE_STANDBY})</h2></div>
-          {standby.length === 0 ? (
-            <p style={{ color: '#94a3b8', fontSize: '0.9rem' }}>No hay ordenes en espera FIFO.</p>
+          {activas.length === 0 ? (
+            <div className="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-10 text-center text-sm text-zinc-500">
+              No hay órdenes en preparación en este momento.
+            </div>
           ) : (
-            <div className="kds-grid">
-              {standby.map((ord, index) => (
-                <article key={ord.id} className="ticket-card estado-STANDBY">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+              {activas.map((ord) => (
+                <article
+                  key={ord.id}
+                  className="bg-zinc-900 rounded-2xl border border-zinc-800 border-t-4 border-t-emerald-500 p-5 shadow-xl flex flex-col justify-between gap-4"
+                >
                   <div>
-                    <div className="ticket-header">
-                      <span className="ticket-folio">#{index + 1} - {ord.folio}</span>
-                      <span className="ticket-tipo">EN ESPERA</span>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-mono text-lg font-extrabold text-white">
+                        #{ord.id.slice(0, 6).toUpperCase()}
+                      </span>
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
+                        {ord.estado.replaceAll('_', ' ')}
+                      </span>
                     </div>
-                    <p className="ticket-ref">{ord.referencia} - Ingreso {ord.horaIngreso}</p>
-                    <ul className="ticket-items">
-                      {ord.items.map((it) => (<li key={it.id}><strong>{it.cantidad}x {it.nombre}</strong></li>))}
+                    <p className="text-xs text-zinc-400 mb-3">
+                      {ord.numeroMesa ? `Mesa #${ord.numeroMesa}` : ord.direccionTexto} · {ord.clienteNombre}
+                    </p>
+                    <ul className="divide-y divide-zinc-800 border-y border-zinc-800">
+                      {ord.detalles.map((d) => (
+                        <li key={d.id} className="py-2 text-sm text-zinc-100">
+                          <span className="font-bold text-emerald-400 mr-1.5">{d.cantidad}x</span>
+                          {d.nombrePlatillo}
+                        </li>
+                      ))}
                     </ul>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleMarcarLista(ord.id)}
+                    className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-zinc-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCheck className="w-4 h-4" /> Marcar Platillos Listos
+                  </button>
                 </article>
               ))}
             </div>
           )}
         </section>
-      </main>
-    </div>
+
+        {/* Cola STANDBY */}
+        <section>
+          <div className="flex items-center gap-2 mb-4 pb-2 border-b border-zinc-800">
+            <h2 className="text-base font-bold text-violet-300">
+              Cola STANDBY FIFO ({standby.length} / {LIMITE_STANDBY})
+            </h2>
+          </div>
+
+          {standby.length === 0 ? (
+            <p className="text-sm text-zinc-500">No hay órdenes esperando turno en la cola FIFO.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+              {standby.map((ord, idx) => (
+                <article
+                  key={ord.id}
+                  className="bg-zinc-900 rounded-2xl border border-zinc-800 border-t-4 border-t-violet-500 p-5 shadow-xl"
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-mono text-base font-extrabold text-white">
+                      #{idx + 1} · {ord.id.slice(0, 6).toUpperCase()}
+                    </span>
+                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300">
+                      STANDBY
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mb-3">
+                    {ord.numeroMesa ? `Mesa #${ord.numeroMesa}` : ord.direccionTexto}
+                  </p>
+                  <ul className="divide-y divide-zinc-800 border-t border-zinc-800">
+                    {ord.detalles.map((d) => (
+                      <li key={d.id} className="py-1.5 text-sm text-zinc-200">
+                        <span className="font-bold text-violet-400 mr-1.5">{d.cantidad}x</span>
+                        {d.nombrePlatillo}
+                      </li>
+                    ))}
+                  </ul>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </AppLayout>
   );
 };
